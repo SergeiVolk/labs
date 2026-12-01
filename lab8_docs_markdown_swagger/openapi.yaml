@@ -1,0 +1,286 @@
+openapi: 3.0.3
+info:
+  title: Чат-бот поддержки студентов вуза — API справочника
+  version: 1.0.0
+  description: |
+    API справочника ответов на учебные вопросы студентов («Староста»).
+    Используется Telegram-ботом и админ-панелью деканата.
+
+    **Лимиты:** не более 30 запросов в минуту с одного клиента (иначе `429`),
+    длина поискового запроса — до 100 символов, комментарий обратной связи — до 500 символов.
+  contact:
+    name: Волк С.
+servers:
+  - url: http://localhost:8080
+    description: Локальный stub-сервер (api/stub.py)
+tags:
+  - name: Справочник
+    description: Поиск и чтение ответов
+  - name: Обратная связь
+    description: Оценка ответов студентами
+  - name: Служебное
+    description: Проверка состояния
+paths:
+  /health:
+    get:
+      tags: [Служебное]
+      operationId: getHealth
+      summary: Проверка состояния сервиса
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /answers/search:
+    get:
+      tags: [Справочник]
+      operationId: searchAnswers
+      summary: Поиск ответа по ключевому слову
+      description: Ищет по ключевым словам, тексту вопроса и ответа без учёта регистра. Ключевые слова ранжируются выше.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Ключевое слово или фраза (1–100 символов)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: стипендия
+        - name: limit
+          in: query
+          required: false
+          description: Максимальное число результатов
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 5
+      responses:
+        '200':
+          description: Результаты поиска (может быть пустой список — бот предложит связаться с оператором)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResult'
+        '400':
+          description: Пустой или слишком длинный запрос
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /categories:
+    get:
+      tags: [Справочник]
+      operationId: listCategories
+      summary: Список категорий FAQ
+      responses:
+        '200':
+          description: Категории справочника
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /categories/{categoryId}/answers:
+    get:
+      tags: [Справочник]
+      operationId: listAnswersByCategory
+      summary: Ответы выбранной категории
+      parameters:
+        - name: categoryId
+          in: path
+          required: true
+          description: Идентификатор категории
+          schema:
+            type: string
+          example: scholarship
+      responses:
+        '200':
+          description: Ответы категории
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Answer'
+        '404':
+          description: Категория не найдена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /answers/{answerId}:
+    get:
+      tags: [Справочник]
+      operationId: getAnswer
+      summary: Получить ответ по идентификатору
+      parameters:
+        - name: answerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        '200':
+          description: Ответ найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Answer'
+        '404':
+          description: Ответ не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /feedback:
+    post:
+      tags: [Обратная связь]
+      operationId: sendFeedback
+      summary: Отправить обратную связь по ответу бота
+      description: Студент отмечает, помог ли ответ (кнопки 👍/👎), и при желании оставляет комментарий.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+            example:
+              answerId: 1
+              helpful: false
+              comment: Срок подачи заявления устарел
+      responses:
+        '201':
+          description: Обратная связь принята
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackResponse'
+        '400':
+          description: Ошибка валидации (нет `answerId` или `helpful`, комментарий длиннее 500 символов)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ответ с таким `answerId` не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+components:
+  responses:
+    TooManyRequests:
+      description: Превышен лимит 30 запросов в минуту
+      headers:
+        Retry-After:
+          description: Через сколько секунд можно повторить запрос
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+          example: 1.0.0
+    Category:
+      type: object
+      required: [id, title]
+      properties:
+        id:
+          type: string
+          example: scholarship
+        title:
+          type: string
+          example: Стипендии и выплаты
+        answersCount:
+          type: integer
+          example: 4
+    Answer:
+      type: object
+      required: [id, question, answer, categoryId]
+      properties:
+        id:
+          type: integer
+          example: 1
+        question:
+          type: string
+          example: Как получить стипендию?
+        answer:
+          type: string
+          example: Подайте заявление в деканат до 10 числа текущего месяца.
+        categoryId:
+          type: string
+          example: scholarship
+        keywords:
+          type: array
+          items:
+            type: string
+          example: [стипендия, деканат]
+    SearchResult:
+      type: object
+      required: [query, count, results]
+      properties:
+        query:
+          type: string
+        count:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Answer'
+    FeedbackRequest:
+      type: object
+      required: [answerId, helpful]
+      properties:
+        answerId:
+          type: integer
+          minimum: 1
+        helpful:
+          type: boolean
+          description: true — ответ помог (👍), false — не помог (👎)
+        comment:
+          type: string
+          maxLength: 500
+    FeedbackResponse:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: integer
+          example: 17
+        status:
+          type: string
+          enum: [accepted]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: query parameter 'q' is required
